@@ -1,0 +1,67 @@
+# ============================================================================
+#  VulkanTerrainEngine .gitignore
+#  目的: 只忽略"可重新生成的中间产物", 不碰源码和依赖 (third_party/ 要提交)。
+# ============================================================================
+
+# ---- Visual Studio 本地缓存 / 用户设置 ----
+.vs/
+*.suo
+*.user
+*.VC.db
+*.VC.opendb
+.vscode/
+
+# ---- CMake 生成目录 ----
+build/
+build-*/
+out/
+output/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+CMakeUserPresets.json
+
+# ---- MSBuild 中间目录 (VS 直接构建时产生) ----
+# 注: MSBuild 的中间目录名是 "工程名.项目GUID 的前 8 位", 形如 VulkanTe.9e70a50e/,
+#     所以要写 VulkanTe.* 这个通配, 不能写 VulkanTe./
+VulkanTe.*/
+x64/
+Win32/
+*.tlog
+*.idb
+*.lastbuildstate
+*.recipe
+
+# ---- 编译产物 (按扩展名) ----
+# 警告: 这里特意 *不* 写 *.obj —— 本项目未来要导出 OBJ 地形模型,
+#       那条规则会把导出的网格文件也一起忽略。MSVC 的 .obj 目标文件
+#       已经由上面的中间目录规则覆盖了。
+*.exe
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.dll
+*.o
+*.a
+*.node
+
+# ---- Conan ----
+conanbuildinfo.*
+conaninfo.txt
+conan.lock
+.conan2/
+
+# ---- Node.js (未来 node-addon-api 集成) ----
+node_modules/
+npm-debug.log*
+
+# ---- 自检报告: 每台机器结果不同, 不进版本库 ----
+env-selfcheck-report.txt
+
+# ---- 显式保留: 构建脚本不能被上面的规则误伤 ----
+!CMakeLists.txt
+!CMakePresets.json
+!conanfile.txt
+!conanfile.py

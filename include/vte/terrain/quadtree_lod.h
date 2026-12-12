@@ -212,11 +212,15 @@ private:
     const HeightField& field_;
     QuadtreeConfig     config_;
 
+    /// @param out           选择结果
+    /// @param cellPixelLimit 本次生效的格宽上限 (像素)。正常情况下等于
+    ///        config_.maxCellPixels; 超预算时 Select 会临时放宽它重试。
     void Subdivide(const ChunkBounds& bounds,
                    uint32_t depth,
                    const CameraParams& camera,
                    const float planes[6][4],
-                   LodSelection& out) const;
+                   LodSelection& out,
+                   float cellPixelLimit) const;
 };
 
 /// 构建视锥的 6 个平面 (已归一化)。每个平面存 (a,b,c,d),

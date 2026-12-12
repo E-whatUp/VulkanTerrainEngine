@@ -28,6 +28,13 @@ struct TerrainWindowConfig {
     /// 线框能一眼看出区块之间的接缝有没有对齐 —— 这是查 LOD 裂缝最快的办法。
     bool wireframe = false;
 
+    /// 指定起始相机, 用于**可复现的截图/排查**。
+    /// 不指定就用默认机位 (0,300,-1600) 朝 +Z 微微俯视。
+    bool  hasCamera = false;
+    float camX = 0.0f, camY = 300.0f, camZ = -1600.0f;
+    float yawDeg = 0.0f;      ///< 0 = 朝 +Z, 90 = 朝 +X
+    float pitchDeg = -11.5f;  ///< 负 = 向下看
+
     /// 自动漫游: 不需要键鼠, 相机会自己前进并转向。
     /// 用途是客观验证"移动时掉不掉帧" —— 不用人坐在那里按 WASD。
     bool autoOrbit = false;

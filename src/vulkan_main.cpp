@@ -12,6 +12,7 @@
 #include <vte/util/console_utf8.h>
 #include <vte/vk/vulkan_renderer.h>
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -30,6 +31,9 @@ void PrintUsage() {
         "  --screenshot PATH 离屏渲染一帧写到 PATH (PPM), 不显示窗口\n"
         "  --autospin        自动漫游 (不用键鼠), 用于测帧率\n"
         "  --wireframe       线框模式 (窗口里按 G 切换)\n"
+        "  --cam X,Y,Z       起始相机位置 (复现某个视角时用)\n"
+        "  --yaw DEG         起始水平朝向: 0=+Z, 90=+X\n"
+        "  --pitch DEG       起始俯仰角: 负=向下看\n"
         "  --help            显示本帮助\n"
         "\n"
         "窗口内操作:\n"
@@ -65,6 +69,21 @@ int main(int argc, char** argv) {
             cfg.autoOrbit = true;
         } else if (std::strcmp(a, "--wireframe") == 0) {
             cfg.wireframe = true;
+        } else if (std::strcmp(a, "--cam") == 0) {
+            if (const char* v = next(i)) {
+                float x = 0.0f, y = 0.0f, z = 0.0f;
+                if (std::sscanf(v, "%f,%f,%f", &x, &y, &z) == 3) {
+                    cfg.hasCamera = true;
+                    cfg.camX = x; cfg.camY = y; cfg.camZ = z;
+                } else {
+                    std::cerr << "--cam 格式应是 X,Y,Z, 例如 --cam 0,300,-1600\n";
+                    return 2;
+                }
+            }
+        } else if (std::strcmp(a, "--yaw") == 0) {
+            if (const char* v = next(i)) { cfg.hasCamera = true; cfg.yawDeg = static_cast<float>(std::atof(v)); }
+        } else if (std::strcmp(a, "--pitch") == 0) {
+            if (const char* v = next(i)) { cfg.hasCamera = true; cfg.pitchDeg = static_cast<float>(std::atof(v)); }
         } else if (std::strcmp(a, "--screenshot") == 0) {
             if (const char* v = next(i)) cfg.screenshotPath = v;
         } else {

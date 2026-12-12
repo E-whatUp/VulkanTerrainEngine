@@ -469,6 +469,39 @@ void TestQuadtree() {
           "块数远小于 maxChunks (没有失控细分): " + std::to_string(sel.chunks.size()));
     Check(sel.culledByBudget == 0, "没有块因超出预算被丢弃 (说明参数合理)");
 
+    // --- 预算自适应 (回归测试) ---
+    // 历史 bug: 超过 maxChunks 时 Subdivide 直接 return, 那些块在世界里连成一片,
+    // 渲染出来就是"一块地凭空消失 / 远处一条大裂缝", 相机走近才补上。
+    //
+    // 现在改成: 超预算就把格宽判据整体放宽再选一次, 所以
+    //   (1) 块数永远不会超过 maxChunks;
+    //   (2) 不丢块 -> 关掉视锥/距离剔除后, 选中的块必须**完整铺满**整个世界,
+    //       面积少一点都说明有洞。
+    {
+        terrain::QuadtreeConfig tight = qc;
+        tight.maxChunks         = 64;        // 故意设得极小, 逼出降级分支
+        tight.frustumCulling    = false;     // 全世界都要铺
+        tight.maxRenderDistance = 1.0e9f;    // 关掉距离剔除
+
+        terrain::QuadtreeLod tightLod(field, tight);
+        const auto s2 = tightLod.Select(cam);
+
+        Check(s2.chunks.size() <= tight.maxChunks,
+              "预算很小时也不超上限: " + std::to_string(s2.chunks.size()) + " / " +
+              std::to_string(tight.maxChunks));
+        Check(s2.culledByBudget == 0, "预算很小时一块都不丢 (自适应降级, 不产生空洞)");
+
+        double area = 0.0;
+        for (const auto& c : s2.chunks) {
+            const double s = static_cast<double>(c.bounds.Size());
+            area += s * s;
+        }
+        const double worldArea = static_cast<double>(tight.worldSize) * tight.worldSize;
+        Check(std::fabs(area - worldArea) < worldArea * 1.0e-6,
+              "选中块完整铺满世界 (有洞时面积会偏小): " +
+              std::to_string(area / worldArea * 100.0) + "%");
+    }
+
     bool inRange = true, inDist = true, lodOk = true;
     for (const auto& c : sel.chunks) {
         if (c.bounds.minX < qc.worldMinX - 1e-3f || c.bounds.maxX > qc.worldMinX + qc.worldSize + 1e-3f ||

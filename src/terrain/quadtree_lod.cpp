@@ -211,7 +211,8 @@ void QuadtreeLod::Subdivide(const ChunkBounds& bounds,
                             uint32_t depth,
                             const CameraParams& camera,
                             const float planes[6][4],
-                            LodSelection& out) const {
+                            LodSelection& out,
+                            float cellPixelLimit) const {
     out.quadtreeNodesVisited++;
 
     const float size = bounds.Size();
@@ -245,7 +246,7 @@ void QuadtreeLod::Subdivide(const ChunkBounds& bounds,
 
     // ---------------- 判据一: 屏幕空间格宽 ----------------
     // "这个格子投到屏幕上有多少像素"。直接控制视觉密度, 且自动适配分辨率/fov。
-    const bool cellOk = (cell * projScale <= config_.maxCellPixels);
+    const bool cellOk = (cell * projScale <= cellPixelLimit);
 
     // ---------------- 判据二: 投影后的几何误差 ----------------
     // 让地形自适应生效: 平坦区域误差≈0, 即使格子偏大也允许停止细分。
@@ -269,10 +270,10 @@ void QuadtreeLod::Subdivide(const ChunkBounds& bounds,
         const float midZ = (bounds.minZ + bounds.maxZ) * 0.5f;
         const uint32_t childDepth = depth + 1;
 
-        Subdivide({bounds.minX, bounds.minZ, midX,         midZ        }, childDepth, camera, planes, out);
-        Subdivide({midX,        bounds.minZ, bounds.maxX,  midZ        }, childDepth, camera, planes, out);
-        Subdivide({bounds.minX, midZ,        midX,         bounds.maxZ }, childDepth, camera, planes, out);
-        Subdivide({midX,        midZ,        bounds.maxX,  bounds.maxZ }, childDepth, camera, planes, out);
+        Subdivide({bounds.minX, bounds.minZ, midX,         midZ        }, childDepth, camera, planes, out, cellPixelLimit);
+        Subdivide({midX,        bounds.minZ, bounds.maxX,  midZ        }, childDepth, camera, planes, out, cellPixelLimit);
+        Subdivide({bounds.minX, midZ,        midX,         bounds.maxZ }, childDepth, camera, planes, out, cellPixelLimit);
+        Subdivide({midX,        midZ,        bounds.maxX,  bounds.maxZ }, childDepth, camera, planes, out, cellPixelLimit);
         return;
     }
 
@@ -299,10 +300,6 @@ void QuadtreeLod::Subdivide(const ChunkBounds& bounds,
 }
 
 LodSelection QuadtreeLod::Select(const CameraParams& camera) const {
-    LodSelection out;
-    out.chunks.reserve(1024);
-    out.chunksPerLod.resize(static_cast<size_t>(config_.maxLod) + 1, 0);
-
     float planes[6][4];
     BuildFrustumPlanes(camera, planes);
 
@@ -313,7 +310,30 @@ LodSelection QuadtreeLod::Select(const CameraParams& camera) const {
         config_.worldMinZ + config_.worldSize,
     };
 
-    Subdivide(root, 0, camera, planes, out);
+    // 【为什么要重试】
+    //   maxChunks 是硬上限。以前超了就直接"丢掉后面所有块" (Subdivide 里 return),
+    //   那些块在世界里连成一片 —— 表现为和块边界对齐的**大洞**:
+    //   远处一条大裂缝 / 一大块地没了, 等相机走近、四叉树重新选块才补上。
+    //
+    //   现在的做法: 一旦发现丢块, 就把"格宽判据"整体放宽一档再选一遍。
+    //   放宽会**统一降低细节**: 远处先变成几百米的粗块, 再不够连近处也变粗,
+    //   块数随之快速下降 (阈值越大, 叶子节点越浅)。放大到极限时整个世界
+    //   只剩根节点 1 块, 所以这个循环一定会收敛, 绝不会再留洞。
+    //   代价是画面整体粗一点 —— 但这是"预算不够"时唯一正确的取舍。
+    LodSelection out;
+    float cellLimit = config_.maxCellPixels;
+
+    for (int attempt = 0; ; ++attempt) {
+        out = LodSelection{};
+        out.chunks.reserve(1024);
+        out.chunksPerLod.resize(static_cast<size_t>(config_.maxLod) + 1, 0);
+
+        Subdivide(root, 0, camera, planes, out, cellLimit);
+
+        if (out.culledByBudget == 0) break;
+        if (attempt >= 40) break;   // 理论上到不了; 兜底防止死循环
+        cellLimit *= 1.6f;
+    }
 
     // 按距离从近到远排序: 便于以后做流式加载优先级, 也让输出确定 (利于测试)。
     std::sort(out.chunks.begin(), out.chunks.end(),

@@ -1458,6 +1458,15 @@ int TerrainWindow::Run() {
         CameraConfig cc;
         cc.startPos   = glm::vec3(0.0f, 300.0f, -1600.0f);
         cc.startPitch = -0.20f;
+        if (cfg_.hasCamera) {
+            cc.startPos   = glm::vec3(cfg_.camX, cfg_.camY, cfg_.camZ);
+            cc.startYaw   = glm::radians(cfg_.yawDeg);
+            cc.startPitch = glm::radians(cfg_.pitchDeg);
+            std::printf("  相机: %.0f,%.0f,%.0f  yaw %.1f°  pitch %.1f°\n",
+                        static_cast<double>(cfg_.camX), static_cast<double>(cfg_.camY),
+                        static_cast<double>(cfg_.camZ),
+                        static_cast<double>(cfg_.yawDeg), static_cast<double>(cfg_.pitchDeg));
+        }
         camera_.Init(window_, cc, &field_);
         camera_.SetAutoOrbit(cfg_.autoOrbit);
     }

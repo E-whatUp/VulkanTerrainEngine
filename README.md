@@ -278,9 +278,15 @@ Vulkan SDK、GLFW、GLM、cmake/conan/python 版本、项目结构。
 ## 路线图
 
 - [x] 环境验证（GLFW → Vulkan loader → 物理设备 → 队列族 → 交换链 → 窗口表面）
-- [ ] 交换链 + 渲染循环骨架
-- [ ] 程序化噪声（Perlin / Simplex / FBM）
-- [ ] 四叉树 LOD 与分块调度
-- [ ] 地形网格生成 + GPU 上传
+- [x] 交换链 + 渲染循环骨架
+- [x] 程序化噪声（Perlin / Simplex / FBM）
+- [x] 四叉树 LOD 与分块调度
+- [x] 地形网格生成 + GPU 上传
+- [x] 线框模式（`G` 键 / `--wireframe`）
 - [ ] OBJ / FBX 导出
 - [ ] 通过 node-addon-api 集成到 Node.js
+
+## 许可证
+
+[MIT](LICENSE) © 2026 E-whatUp
+

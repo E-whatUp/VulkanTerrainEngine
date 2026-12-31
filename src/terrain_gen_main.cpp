@@ -27,7 +27,42 @@
 #  define VTE_PROJECT_DIR "."
 #endif
 
+#ifdef _WIN32
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#  include <shellapi.h>
+#endif
+
 namespace {
+
+// ---------------------------------------------------------------------------
+// 取 UTF-8 参数
+// ---------------------------------------------------------------------------
+// 为什么不用 main 的 argv: Windows PowerShell 5.1 会把中文参数按系统 ANSI
+// 代码页 (中文系统是 GBK) 传给 argv, 而程序内部字符串是 UTF-8 —— 直接比较
+// "--preset 山地" 会得到乱码 "ɽ��" 并报"未知预设"。
+// 直接读宽字符命令行再转 UTF-8 就没有这个问题 (PowerShell 5.1/7/cmd 都行)。
+#ifdef _WIN32
+std::vector<std::string> GetUtf8Args() {
+    std::vector<std::string> out;
+    int argc = 0;
+    LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!wargv) return out;
+    for (int i = 0; i < argc; ++i) {
+        const int len = WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1, nullptr, 0, nullptr, nullptr);
+        std::string s;
+        if (len > 0) {
+            s.resize(static_cast<size_t>(len - 1));
+            WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1, s.data(), len, nullptr, nullptr);
+        }
+        out.push_back(std::move(s));
+    }
+    LocalFree(wargv);
+    return out;
+}
+#endif
 
 void PrintUsage() {
     std::cout <<
@@ -124,6 +159,15 @@ bool RunOne(vte::terrain::TerrainPresetKind kind, const vte::terrain::GenConfig&
 int main(int argc, char** argv) {
     vte::util::EnableUtf8Console();
 
+    // 参数统一用 UTF-8 字符串: Windows 下从宽字符命令行转换, 避免 PowerShell 5.1
+    // 把中文参数按 GBK 传进 argv 导致匹配失败。
+#ifdef _WIN32
+    (void)argc; (void)argv;
+    const std::vector<std::string> args = GetUtf8Args();
+#else
+    const std::vector<std::string> args(argv, argv + argc);
+#endif
+
     vte::terrain::GenConfig cfg;
     cfg.kind = vte::terrain::TerrainPresetKind::Hills;
     cfg.maxAttempts = 20;
@@ -132,36 +176,37 @@ int main(int argc, char** argv) {
     std::string outDir = std::string(VTE_PROJECT_DIR) + "/output/heightmaps";
     bool havePreset = false;
 
-    for (int i = 1; i < argc; ++i) {
-        const char* a = argv[i];
+    const int nargs = static_cast<int>(args.size());
+    for (int i = 1; i < nargs; ++i) {
+        const std::string& a = args[static_cast<size_t>(i)];
         const auto next = [&](int& idx) -> const char* {
-            return (idx + 1 < argc) ? argv[++idx] : nullptr;
+            return (idx + 1 < nargs) ? args[static_cast<size_t>(++idx)].c_str() : nullptr;
         };
-        if (std::strcmp(a, "--help") == 0 || std::strcmp(a, "-h") == 0) {
+        if (a == "--help" || a == "-h") {
             PrintUsage();
             return 0;
-        } else if (std::strcmp(a, "--preset") == 0) {
+        } else if (a == "--preset") {
             if (const char* v = next(i)) {
                 if (!vte::terrain::ParsePresetName(v, cfg.kind)) {
-                    std::fprintf(stderr, "未知预设: %s\n", v);
+                    std::fprintf(stderr, "未知预设: %s (可用: grassland/hills/mountains 或 草原/丘陵/山地)\n", v);
                     return 2;
                 }
                 havePreset = true;
             }
-        } else if (std::strcmp(a, "--all") == 0) {
+        } else if (a == "--all") {
             all = true;
-        } else if (std::strcmp(a, "--seed") == 0) {
+        } else if (a == "--seed") {
             if (const char* v = next(i)) cfg.seed = static_cast<unsigned>(std::strtoul(v, nullptr, 10));
-        } else if (std::strcmp(a, "--res") == 0) {
+        } else if (a == "--res") {
             if (const char* v = next(i)) cfg.resolution = std::atoi(v);
-        } else if (std::strcmp(a, "--size") == 0) {
+        } else if (a == "--size") {
             if (const char* v = next(i)) cfg.worldSize = static_cast<float>(std::atof(v));
-        } else if (std::strcmp(a, "--out") == 0) {
+        } else if (a == "--out") {
             if (const char* v = next(i)) outDir = v;
-        } else if (std::strcmp(a, "--max-attempts") == 0) {
+        } else if (a == "--max-attempts") {
             if (const char* v = next(i)) cfg.maxAttempts = std::atoi(v);
         } else {
-            std::fprintf(stderr, "未知参数: %s\n", a);
+            std::fprintf(stderr, "未知参数: %s\n", a.c_str());
             PrintUsage();
             return 2;
         }

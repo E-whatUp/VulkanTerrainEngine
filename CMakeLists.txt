@@ -284,6 +284,10 @@ add_custom_command(TARGET vulkan_terrain POST_BUILD
 # --- terrain_gen: 按预设生成受约束的高度图 (草原/丘陵/山地) ---
 add_executable(terrain_gen src/terrain_gen_main.cpp)
 target_link_libraries(terrain_gen PRIVATE vte_terrain)
+if(WIN32)
+    # CommandLineToArgvW (读宽字符命令行, 解决 PowerShell 5.1 中文参数 GBK 乱码)
+    target_link_libraries(terrain_gen PRIVATE shell32)
+endif()
 set_target_properties(terrain_gen PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${VTE_BIN_DIR}")
 vte_common_setup(terrain_gen)
 target_compile_definitions(terrain_gen PRIVATE VTE_PROJECT_DIR="${CMAKE_CURRENT_SOURCE_DIR}")

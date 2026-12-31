@@ -167,7 +167,7 @@ VulkanTerrainEngine/
 |---|---|
 | `vulkan_terrain` | **实时地形窗口**（W/A/S/D 漫游，Esc 退出） |
 | `terrain_test` | 71 项算法检查 + 输出 PPM 预览图 |
-| `terrain_gen` | **按预设生成受约束的高度图**（草原/丘陵/山地），带自检、自动重试、PNG/RAW 导出 |
+| `terrain_gen` | **按预设生成受约束的高度图**（草原/丘陵/山地），带自检、自动重试、PNG/RAW 导出；双击 = 交互模式，填地形码（如 `H-42`） |
 | `env_check` | 环境验证（Vulkan + GLFW 全链路自检） |
 
 > 地形预设的尺度假设、验收标准、参数表与自检结果见

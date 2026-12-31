@@ -54,6 +54,21 @@ struct PresetSpec {
 [[nodiscard]] bool ParsePresetName(const std::string& name, TerrainPresetKind& out);
 [[nodiscard]] const char* PresetName(TerrainPresetKind kind);
 
+// ---------------------------------------------------------------------------
+//  "地形码": 一个能记住/分享别人也能复现同一个地形的短字符串
+// ---------------------------------------------------------------------------
+//  格式: <预设首字母>-<种子>
+//    G-1337 = 草原 seed 1337
+//    H-42   = 丘陵 seed 42
+//    M-2026 = 山地 seed 2026
+//  种子部分也可以写任意文字 (例如 H-小山坡), 会确定性哈希成 32 位种子;
+//  规范化后的地形码永远带数字种子, 例如 H-小山坡 -> H-<数字>。
+[[nodiscard]] std::string MakeTerrainCode(TerrainPresetKind kind, uint32_t seed);
+
+/// 解析地形码。也接受纯数字种子 (只用种子, 不改预设), 以及"预设名-种子"。
+/// @return false 表示无法解析 (空串等)。
+[[nodiscard]] bool ParseTerrainCode(const std::string& code, TerrainPresetKind& kind, uint32_t& seed);
+
 /// 以米为单位的高度图 (行优先, 行 = z, 列 = x)。
 struct Heightmap {
     int width  = 0;

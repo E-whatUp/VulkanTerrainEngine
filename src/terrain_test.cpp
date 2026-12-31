@@ -721,6 +721,40 @@ void TestPresets() {
         Check(m.stats.slopeMeanDeg >= 15.0f && m.stats.slopeMeanDeg <= 35.0f, "山地: 平均坡度在 [15, 35]°");
     }
 
+    // 地形码: 生成/解析/文字种子哈希
+    {
+        TerrainPresetKind k = TerrainPresetKind::Hills;
+        uint32_t s = 0;
+
+        Check(MakeTerrainCode(TerrainPresetKind::Hills, 42u) == "H-42", "地形码格式: H-42");
+        Check(MakeTerrainCode(TerrainPresetKind::Grassland, 1337u) == "G-1337", "地形码格式: G-1337");
+        Check(MakeTerrainCode(TerrainPresetKind::Mountains, 2026u) == "M-2026", "地形码格式: M-2026");
+
+        k = TerrainPresetKind::Hills; s = 0;
+        Check(ParseTerrainCode("M-2026", k, s) && k == TerrainPresetKind::Mountains && s == 2026u,
+              "解析地形码 M-2026");
+        k = TerrainPresetKind::Hills; s = 0;
+        Check(ParseTerrainCode("g-7", k, s) && k == TerrainPresetKind::Grassland && s == 7u,
+              "解析地形码 g-7 (小写字母)");
+
+        // 纯数字: 只改种子, 不改预设
+        k = TerrainPresetKind::Mountains; s = 0;
+        Check(ParseTerrainCode("42", k, s) && k == TerrainPresetKind::Mountains && s == 42u,
+              "纯数字只改种子不改预设");
+
+        // 文字种子: 确定性哈希
+        k = TerrainPresetKind::Hills; s = 0;
+        const bool okText = ParseTerrainCode("H-小山坡", k, s);
+        uint32_t s2 = 0;
+        TerrainPresetKind k2 = TerrainPresetKind::Hills;
+        const bool okText2 = ParseTerrainCode("H-小山坡", k2, s2);
+        (void)okText2;
+        Check(okText && k == TerrainPresetKind::Hills && s != 0u && s == s2,
+              "文字地形码 H-小山坡 确定性哈希成种子");
+        Check(ParseTerrainCode("", k, s) == false, "空地形码解析失败");
+        Check(ParseTerrainCode("   ", k, s) == false, "空白地形码解析失败");
+    }
+
     // 同 seed 完全可复现
     {
         GenConfig cfg;

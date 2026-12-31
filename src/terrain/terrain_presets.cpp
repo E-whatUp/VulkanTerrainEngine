@@ -11,8 +11,10 @@
 #include <vte/terrain/noise.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <numeric>
 #include <sstream>
 #include <utility>
@@ -133,6 +135,91 @@ const char* PresetName(TerrainPresetKind kind) {
         case TerrainPresetKind::Mountains: return "mountains";
     }
     return "hills";
+}
+
+// ---------------------------------------------------------------------------
+//  地形码
+// ---------------------------------------------------------------------------
+namespace {
+
+char CodeLetter(TerrainPresetKind kind) {
+    switch (kind) {
+        case TerrainPresetKind::Grassland: return 'G';
+        case TerrainPresetKind::Hills:     return 'H';
+        case TerrainPresetKind::Mountains: return 'M';
+    }
+    return 'H';
+}
+
+bool PresetFromLetter(char c, TerrainPresetKind& out) {
+    switch (c) {
+        case 'G': case 'g': out = TerrainPresetKind::Grassland; return true;
+        case 'H': case 'h': out = TerrainPresetKind::Hills;     return true;
+        case 'M': case 'm': out = TerrainPresetKind::Mountains; return true;
+        default: return false;
+    }
+}
+
+/// 32 位 FNV-1a: 把任意文字 (UTF-8) 变成确定性的种子。
+uint32_t HashText(const std::string& s) {
+    uint32_t h = 2166136261u;
+    for (unsigned char c : s) {
+        h ^= c;
+        h *= 16777619u;
+    }
+    return h == 0u ? 1u : h;
+}
+
+std::string Trim(const std::string& s) {
+    size_t a = 0, b = s.size();
+    while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n')) ++a;
+    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n')) --b;
+    return s.substr(a, b - a);
+}
+
+}  // namespace
+
+std::string MakeTerrainCode(TerrainPresetKind kind, uint32_t seed) {
+    return std::string(1, CodeLetter(kind)) + "-" + std::to_string(seed);
+}
+
+bool ParseTerrainCode(const std::string& raw, TerrainPresetKind& kind, uint32_t& seed) {
+    const std::string s = Trim(raw);
+    if (s.empty()) return false;
+
+    const std::string* seedText = &s;
+    std::string rest;
+
+    // "<预设字母>-<种子>" 或 "<预设名>-<种子>"
+    const size_t dash = s.find('-');
+    if (dash != std::string::npos) {
+        const std::string head = s.substr(0, dash);
+        TerrainPresetKind k = kind;
+        bool okHead = false;
+        if (head.size() == 1) {
+            okHead = PresetFromLetter(head[0], k);
+        } else {
+            okHead = ParsePresetName(head, k);
+        }
+        if (okHead) {
+            kind = k;
+            rest = Trim(s.substr(dash + 1));
+            seedText = &rest;
+        }
+    }
+    if (seedText->empty()) return false;
+
+    // 纯数字? 否则按文字哈希
+    bool allDigits = true;
+    for (char c : *seedText) if (c < '0' || c > '9') { allDigits = false; break; }
+    if (allDigits) {
+        errno = 0;
+        const unsigned long long v = std::strtoull(seedText->c_str(), nullptr, 10);
+        seed = static_cast<uint32_t>(v & 0xFFFFFFFFull);
+    } else {
+        seed = HashText(*seedText);
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------------------

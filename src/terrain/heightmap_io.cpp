@@ -212,6 +212,7 @@ bool WriteHeightmapParamsCsv(const Heightmap& map, const PresetSpec& spec, const
     f << "preset," << spec.name << "\n";
     f << "label," << spec.label << "\n";
     f << "seed," << cfg.seed << "\n";
+    f << "terrainCode," << MakeTerrainCode(cfg.kind, cfg.seed) << "\n";
     f << "resolution," << map.width << "x" << map.height << "\n";
     f << "worldSizeM," << (map.cellSize * (map.width - 1)) << "\n";
     f << "cellSizeM," << map.cellSize << "\n";
@@ -245,7 +246,8 @@ bool WriteHeightmapReport(const GenResult& result, const PresetSpec& spec, const
     if (!f) return false;
     const auto& s = result.stats;
     f << "==== 地形自检报告 ====\n";
-    f << "预设: " << spec.label << " (" << spec.name << ")  seed=" << cfg.seed << "\n";
+    f << "预设: " << spec.label << " (" << spec.name << ")  seed=" << cfg.seed
+      << "  地形码: " << MakeTerrainCode(cfg.kind, cfg.seed) << "\n";
     f << "分辨率: " << result.map.width << "x" << result.map.height
       << "  格距: " << result.map.cellSize << " m\n\n";
     f << "---- 尝试记录 ----\n";

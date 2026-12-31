@@ -67,7 +67,10 @@ std::vector<std::string> GetUtf8Args() {
 void PrintUsage() {
     std::cout <<
         "用法: terrain_gen [选项]\n"
+        "  (不带任何参数 -> 进入交互模式, 一步步问你选预设 / 填地形码)\n"
+        "  --interactive      强制交互模式\n"
         "  --preset NAME      grassland / hills / mountains (或 草原/丘陵/山地)\n"
+        "  --code CODE        地形码, 例如 G-1337 / H-42 / M-2026 (种子可写文字)\n"
         "  --all              依次生成全部三个预设\n"
         "  --seed N           随机种子 (默认 1337, 同种子结果可复现)\n"
         "  --res N            每边采样点数 (默认按预设: 512)\n"
@@ -81,8 +84,9 @@ void PrintReport(const vte::terrain::GenResult& r, const vte::terrain::PresetSpe
                  const vte::terrain::GenConfig& cfg) {
     const auto& s = r.stats;
     std::printf("============================================================\n");
-    std::printf(" 预设: %s (%s)  seed=%u  分辨率 %dx%d  世界 %.0f m  格距 %.2f m\n",
-                spec.label, spec.name, cfg.seed, r.map.width, r.map.height,
+    std::printf(" 预设: %s (%s)  地形码 %s  seed=%u  分辨率 %dx%d  世界 %.0f m  格距 %.2f m\n",
+                spec.label, spec.name, vte::terrain::MakeTerrainCode(cfg.kind, cfg.seed).c_str(),
+                cfg.seed, r.map.width, r.map.height,
                 r.map.cellSize * (r.map.width - 1), r.map.cellSize);
     std::printf("------------------------------------------------------------\n");
     for (const auto& a : r.attempts) {
@@ -154,6 +158,84 @@ bool RunOne(vte::terrain::TerrainPresetKind kind, const vte::terrain::GenConfig&
     return r.ok && okPng && okRaw && okPrev && okCsv && okRep;
 }
 
+// ---------------------------------------------------------------------------
+// 简易交互模式: 不带参数 (或双击快捷方式) 时进入, 一步步问选什么预设、填地形码
+// ---------------------------------------------------------------------------
+std::string TrimStr(std::string s) {
+    auto sp = [](unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+    while (!s.empty() && sp(static_cast<unsigned char>(s.front()))) s.erase(s.begin());
+    while (!s.empty() && sp(static_cast<unsigned char>(s.back()))) s.pop_back();
+    return s;
+}
+
+int RunInteractive(const vte::terrain::GenConfig& baseCfg, std::string& outDir) {
+    using namespace vte::terrain;
+    std::cout << "============================================================\n"
+                 " VulkanTerrainEngine - 地形生成器 (交互模式)\n"
+                 "============================================================\n"
+                 " 1) 草原 grassland  (相对高差 <= 15 m, 坡度 < 8°)\n"
+                 " 2) 丘陵 hills      (相对高差 50-200 m, 坡度 5-15°)\n"
+                 " 3) 山地 mountains  (相对高差 > 200 m, 坡度 15-35°)\n"
+                 " 4) 全部三个\n";
+    auto ask = [](const char* prompt) -> std::string {
+        std::cout << prompt << std::flush;
+        std::string line;
+        if (!std::getline(std::cin, line)) return "";
+        return TrimStr(line);
+    };
+
+    const std::string choice = ask(" 选择 [1-4, 回车=2]: ");
+    GenConfig cfg = baseCfg;
+    bool all = false;
+    if (choice.empty() || choice == "2")      cfg.kind = TerrainPresetKind::Hills;
+    else if (choice == "1")                   cfg.kind = TerrainPresetKind::Grassland;
+    else if (choice == "3")                   cfg.kind = TerrainPresetKind::Mountains;
+    else if (choice == "4")                   all = true;
+    else { std::cout << " 无效的选择, 退出\n"; return 2; }
+
+    const std::string defCode = MakeTerrainCode(cfg.kind, cfg.seed);
+    const std::string code = ask((" 地形码 (回车=" + defCode + "; 例 G-1337 / H-42 / M-2026 / H-小山坡): ").c_str());
+    if (!code.empty()) {
+        TerrainPresetKind k = cfg.kind;
+        uint32_t s = cfg.seed;
+        if (ParseTerrainCode(code, k, s)) {
+            cfg.seed = s;
+            if (!all) cfg.kind = k;
+            else std::cout << "  (全部模式只采用种子; 预设仍是全部三个)\n";
+        } else {
+            std::cout << " 地形码无法识别, 用默认 " << defCode << "\n";
+        }
+    }
+
+    const std::string res = ask(" 分辨率 [512]: ");
+    if (!res.empty()) cfg.resolution = std::atoi(res.c_str());
+    const std::string out = ask((" 输出目录 [" + outDir + "]: ").c_str());
+    if (!out.empty()) outDir = out;
+    std::cout << "\n";
+
+    std::string summary = "preset,seed,resolution,heightMinM,heightMaxM,reliefM,"
+                          "slopeMeanDeg,slopeP95Deg,slopeMaxDeg,detailPercent,"
+                          "humanScale,treeScale,attempts,pass\n";
+    bool ok = true;
+    if (all) {
+        for (TerrainPresetKind k : {TerrainPresetKind::Grassland, TerrainPresetKind::Hills,
+                                    TerrainPresetKind::Mountains}) {
+            ok = RunOne(k, cfg, outDir, &summary) && ok;
+        }
+    } else {
+        ok = RunOne(cfg.kind, cfg, outDir, &summary);
+    }
+    {
+        std::ofstream f(outDir + "/summary.csv");
+        if (f) f << summary;
+    }
+    std::printf("汇总已写入: %s\\summary.csv\n", outDir.c_str());
+    std::printf("\n完成 (%s). 按回车退出...", ok ? "PASS" : "FAIL");
+    std::string dummy;
+    std::getline(std::cin, dummy);
+    return ok ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -175,8 +257,10 @@ int main(int argc, char** argv) {
     bool all = false;
     std::string outDir = std::string(VTE_PROJECT_DIR) + "/output/heightmaps";
     bool havePreset = false;
+    bool interactive = false;
 
     const int nargs = static_cast<int>(args.size());
+    if (nargs <= 1) interactive = true;   // 不带参数 = 双击启动 = 交互模式
     for (int i = 1; i < nargs; ++i) {
         const std::string& a = args[static_cast<size_t>(i)];
         const auto next = [&](int& idx) -> const char* {
@@ -192,6 +276,17 @@ int main(int argc, char** argv) {
                     return 2;
                 }
                 havePreset = true;
+            }
+        } else if (a == "--interactive" || a == "-i") {
+            interactive = true;
+        } else if (a == "--code") {
+            if (const char* v = next(i)) {
+                if (vte::terrain::ParseTerrainCode(v, cfg.kind, cfg.seed)) {
+                    havePreset = true;
+                } else {
+                    std::fprintf(stderr, "无法识别地形码: %s (例: G-1337 / H-42 / M-2026)\n", v);
+                    return 2;
+                }
             }
         } else if (a == "--all") {
             all = true;
@@ -210,6 +305,10 @@ int main(int argc, char** argv) {
             PrintUsage();
             return 2;
         }
+    }
+
+    if (interactive) {
+        return RunInteractive(cfg, outDir);
     }
 
     if (cfg.resolution != 0 && cfg.resolution < 64) {

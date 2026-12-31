@@ -161,13 +161,17 @@ VulkanTerrainEngine/
 `vte_terrain` 刻意**不依赖图形栈**：以后做 node-addon-api 绑定或换 D3D/Metal
 后端时可以直接复用。
 
-### 三个可执行文件
+### 四个可执行文件
 
 | 程序 | 作用 |
 |---|---|
 | `vulkan_terrain` | **实时地形窗口**（W/A/S/D 漫游，Esc 退出） |
-| `terrain_test` | 43 项算法检查 + 输出 PPM 预览图 |
+| `terrain_test` | 71 项算法检查 + 输出 PPM 预览图 |
+| `terrain_gen` | **按预设生成受约束的高度图**（草原/丘陵/山地），带自检、自动重试、PNG/RAW 导出 |
 | `env_check` | 环境验证（Vulkan + GLFW 全链路自检） |
+
+> 地形预设的尺度假设、验收标准、参数表与自检结果见
+> [地形预设-尺度与验收.md](地形预设-尺度与验收.md)。
 
 > `env_check` 就是早期那个"环境自检"程序（`main.cpp`），它只会弹一个空窗口来验证
 > 交换链是否正常。以前它叫 `VulkanTerrain`，和实时窗口的 `vulkan_terrain` 只差一个

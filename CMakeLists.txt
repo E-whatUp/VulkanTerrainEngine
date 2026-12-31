@@ -160,6 +160,8 @@ add_library(vte_terrain STATIC
     src/terrain/height_field.cpp
     src/terrain/quadtree_lod.cpp
     src/terrain/quad_mesh.cpp
+    src/terrain/terrain_presets.cpp
+    src/terrain/heightmap_io.cpp
 )
 target_include_directories(vte_terrain PUBLIC "${VTE_INCLUDE_ROOT}")
 target_link_libraries(vte_terrain PUBLIC vte_util)
@@ -278,6 +280,13 @@ add_custom_command(TARGET vulkan_terrain POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${SHADER_OUT_DIR}/terrain.frag.spv" "$<TARGET_FILE_DIR:vulkan_terrain>"
     COMMENT "复制 glfw3.dll 与着色器到输出目录")
+
+# --- terrain_gen: 按预设生成受约束的高度图 (草原/丘陵/山地) ---
+add_executable(terrain_gen src/terrain_gen_main.cpp)
+target_link_libraries(terrain_gen PRIVATE vte_terrain)
+set_target_properties(terrain_gen PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${VTE_BIN_DIR}")
+vte_common_setup(terrain_gen)
+target_compile_definitions(terrain_gen PRIVATE VTE_PROJECT_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
 # ---------------------------------------------------------------------------
 # VS 打开 CMake 生成的解决方案时, 默认启动项目设成实时地形窗口。

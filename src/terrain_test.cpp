@@ -19,6 +19,7 @@
 #include <vte/terrain/height_field.h>
 #include <vte/terrain/quad_mesh.h>
 #include <vte/terrain/quadtree_lod.h>
+#include <vte/terrain/terrain_presets.h>
 #include <vte/util/console_utf8.h>
 
 #include <algorithm>
@@ -675,6 +676,97 @@ void PrintUsage() {
         "  --help          显示本帮助\n");
 }
 
+// ---------------------------------------------------------------------------
+// 9. 地形预设 (草原 / 丘陵 / 山地): 尺度约束自检
+// ---------------------------------------------------------------------------
+void TestPresets() {
+    Section("9. 地形预设约束 (草原 / 丘陵 / 山地)");
+
+    using namespace terrain;
+    const TerrainPresetKind kinds[] = {
+        TerrainPresetKind::Grassland, TerrainPresetKind::Hills, TerrainPresetKind::Mountains};
+    for (TerrainPresetKind k : kinds) {
+        const PresetSpec& spec = PresetSpecOf(k);
+        GenConfig cfg;
+        cfg.kind = k;
+        cfg.seed = 1337u;
+        const GenResult r = GenerateTerrainPreset(cfg);
+        const std::string label = spec.label;
+        Check(r.ok, label + ": 通过自检 (尝试 " + std::to_string(r.attempts.size()) + " 次)");
+        Check(ValidateTerrain(r.stats, spec).empty(), label + ": 验收无失败项");
+        Check(r.stats.detailRatio <= 0.10f + 1e-6f,
+              label + ": 高频细节占比 <= 10% (" + std::to_string(r.stats.detailRatio * 100.0f) + "%)");
+    }
+
+    {
+        GenConfig cfg;
+        cfg.seed = 1337u;
+
+        cfg.kind = TerrainPresetKind::Grassland;
+        const GenResult g = GenerateTerrainPreset(cfg);
+        Check(g.stats.relief <= 15.0f, "草原: 相对高差 <= 15 m");
+        Check(g.stats.slopeMeanDeg < 5.0f, "草原: 平均坡度 < 5°");
+        Check(g.stats.slopeMaxDeg < 8.0f, "草原: 局部最大坡度 < 8° (无突兀尖峰)");
+
+        cfg.kind = TerrainPresetKind::Hills;
+        const GenResult h = GenerateTerrainPreset(cfg);
+        Check(h.stats.relief >= 50.0f && h.stats.relief <= 200.0f, "丘陵: 相对高差在 [50, 200] m");
+        Check(h.stats.slopeMeanDeg >= 5.0f && h.stats.slopeMeanDeg <= 15.0f, "丘陵: 平均坡度在 [5, 15]°");
+        Check(h.stats.relief >= 1.7f * 10.0f, "丘陵: 高差是 1.7 m 人形锚点的 10 倍以上");
+        Check(h.stats.relief >= 15.0f, "丘陵: 放得下 15 m 树锚点");
+
+        cfg.kind = TerrainPresetKind::Mountains;
+        const GenResult m = GenerateTerrainPreset(cfg);
+        Check(m.stats.relief > 200.0f, "山地: 相对高差 > 200 m");
+        Check(m.stats.slopeMeanDeg >= 15.0f && m.stats.slopeMeanDeg <= 35.0f, "山地: 平均坡度在 [15, 35]°");
+    }
+
+    // 同 seed 完全可复现
+    {
+        GenConfig cfg;
+        cfg.kind = TerrainPresetKind::Hills;
+        cfg.seed = 42u;
+        const GenResult a = GenerateTerrainPreset(cfg);
+        const GenResult b = GenerateTerrainPreset(cfg);
+        const bool same = a.map.heights.size() == b.map.heights.size() &&
+                          std::equal(a.map.heights.begin(), a.map.heights.end(), b.map.heights.begin());
+        Check(same, "同 seed 两次生成逐点完全相同");
+    }
+
+    // 可恢复的失败: 初始参数故意设得太陡, 应该靠自动调整 (平滑/频率/细节) 救回来
+    {
+        PresetSpec steep = PresetSpecOf(TerrainPresetKind::Grassland);
+        steep.baseWavelength = 200.0f;
+        steep.detailWavelength = 40.0f;
+        steep.detailRatio = 0.10f;
+        steep.smoothPasses = 0;
+        GenConfig cfg;
+        cfg.seed = 1337u;
+        cfg.maxAttempts = 20;
+        std::string log;
+        const GenResult r = GenerateTerrainWithSpec(steep, cfg, &log);
+        Check(r.ok, "初始参数过陡 -> 自动调整后通过 (尝试 " + std::to_string(r.attempts.size()) + " 次)");
+        Check(r.attempts.size() > 1, "确实发生了重试");
+        Check(ValidateTerrain(r.stats, steep).empty(), "调整后的结果满足约束");
+    }
+
+    // 重试路径: 给一个不可能满足的约束, 必须尝试 20 次后判定失败并记录原因
+    {
+        PresetSpec impossible = PresetSpecOf(TerrainPresetKind::Hills);
+        impossible.meanSlopeMax = 0.01f;
+        impossible.localSlopeMax = 0.01f;
+        GenConfig cfg;
+        cfg.kind = TerrainPresetKind::Hills;
+        cfg.seed = 1337u;
+        cfg.maxAttempts = 20;
+        std::string log;
+        const GenResult r = GenerateTerrainWithSpec(impossible, cfg, &log);
+        Check(!r.ok, "无法满足的约束 -> 最终判定失败");
+        Check(r.attempts.size() == 20, "最多重试 20 次 (实际 " + std::to_string(r.attempts.size()) + ")");
+        Check(log.find("FAIL:") != std::string::npos, "每次失败都记录了原因");
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -730,6 +822,7 @@ int main(int argc, char** argv) {
     TestQuadMesh();
     TestLodStitching();
     TestQuadtree();
+    TestPresets();
     DrawAsciiHeightmap(field, 100, 34);
 
     if (!noImage) {

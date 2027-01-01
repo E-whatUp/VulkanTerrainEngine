@@ -53,6 +53,10 @@ public:
     void SetCaptured(bool captured);
     [[nodiscard]] bool Captured() const { return captured_; }
 
+    /// 调试用: 改眼睛离地高度 / 瞬移 (不重置视角)。
+    void SetEyeHeight(float h) { cfg_.eyeHeight = h; }
+    void Teleport(const glm::vec3& pos) { pos_ = pos; velY_ = 0.0f; }
+
     /// 自动漫游 (测试用): 自己前进并转向, 不依赖输入。
     void SetAutoOrbit(bool on) { autoOrbit_ = on; }
     [[nodiscard]] bool AutoOrbit() const { return autoOrbit_; }

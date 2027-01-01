@@ -1,5 +1,8 @@
 #include <vte/terrain/height_field.h>
 
+#include <vte/terrain/terrain_presets.h>   // Heightmap (高度图模式)
+
+#include <algorithm>
 #include <cmath>
 
 namespace vte::terrain {
@@ -32,6 +35,30 @@ void HeightField::SetParams(const TerrainParams& params) {
 }
 
 float HeightField::Height(float worldX, float worldZ) const noexcept {
+    // 高度图模式 (预设地形): 双线性采样, 高度图覆盖 [-W/2, W/2]^2 的世界。
+    if (heightmap_ != nullptr) {
+        const Heightmap& m = *heightmap_;
+        if (m.width >= 2 && m.height >= 2 && m.cellSize > 0.0f) {
+            const float halfX = m.cellSize * static_cast<float>(m.width - 1) * 0.5f;
+            const float halfZ = m.cellSize * static_cast<float>(m.height - 1) * 0.5f;
+            float fx = (worldX + halfX) / m.cellSize;
+            float fz = (worldZ + halfZ) / m.cellSize;
+            fx = std::clamp(fx, 0.0f, static_cast<float>(m.width - 1));
+            fz = std::clamp(fz, 0.0f, static_cast<float>(m.height - 1));
+            const int x0 = static_cast<int>(fx);
+            const int z0 = static_cast<int>(fz);
+            const int x1 = std::min(x0 + 1, m.width - 1);
+            const int z1 = std::min(z0 + 1, m.height - 1);
+            const float tx = fx - static_cast<float>(x0);
+            const float tz = fz - static_cast<float>(z0);
+            const float h00 = m.At(x0, z0), h10 = m.At(x1, z0);
+            const float h01 = m.At(x0, z1), h11 = m.At(x1, z1);
+            const float h0 = h00 + (h10 - h00) * tx;
+            const float h1 = h01 + (h11 - h01) * tx;
+            return h0 + (h1 - h0) * tz;
+        }
+    }
+
     // -----------------------------------------------------------------------
     // 1) Domain warp: 先把采样坐标本身用低频噪声推一下。
     //    不做这一步的话, 山脊会呈现明显笔直的"折线"感 —— 因为 Perlin 的

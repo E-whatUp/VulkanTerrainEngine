@@ -22,6 +22,8 @@
 
 namespace vte::terrain {
 
+struct Heightmap;   // terrain_presets.h: 以米为单位的高度图 (可选的高度来源)
+
 /// 地形形状参数。
 struct TerrainParams {
     uint32_t seed = 1337u;
@@ -76,10 +78,17 @@ public:
     /// 换一套参数 (会重建置换表)。
     void SetParams(const TerrainParams& params);
 
+    /// 改用一张高度图作为高度来源 (双线性采样, 世界范围 [-W/2, W/2]²,
+    /// W = cellSize*(width-1); 超出边界钳制)。传 nullptr 回到噪声模式。
+    /// 高度图的生命周期由调用方负责。
+    void SetHeightmap(const Heightmap* map) noexcept { heightmap_ = map; }
+    [[nodiscard]] bool HasHeightmap() const noexcept { return heightmap_ != nullptr; }
+
 private:
     TerrainParams   params_;
     noise::Perlin2D base_;   ///< 地形主体
     noise::Perlin2D warp_;   ///< domain warp 用的独立噪声
+    const Heightmap* heightmap_ = nullptr;   ///< 非空时 Height() 从它双线性采样
 };
 
 }  // namespace vte::terrain

@@ -18,8 +18,39 @@
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <vector>
+
+#ifdef _WIN32
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#  include <shellapi.h>
+#endif
 
 namespace {
+
+// 读宽字符命令行再转 UTF-8 —— PowerShell 5.1 会把中文参数按 GBK 塞进 argv,
+// 和程序里的 UTF-8 字符串对不上 (terrain_gen 已经踩过这个坑)。
+#ifdef _WIN32
+std::vector<std::string> GetUtf8Args() {
+    std::vector<std::string> out;
+    int n = 0;
+    LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &n);
+    if (!wargv) return out;
+    for (int i = 0; i < n; ++i) {
+        const int len = WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1, nullptr, 0, nullptr, nullptr);
+        std::string s;
+        if (len > 0) {
+            s.resize(static_cast<size_t>(len - 1));
+            WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1, s.data(), len, nullptr, nullptr);
+        }
+        out.push_back(std::move(s));
+    }
+    LocalFree(wargv);
+    return out;
+}
+#endif
 
 void PrintUsage() {
     std::cout <<
@@ -34,6 +65,9 @@ void PrintUsage() {
         "  --cam X,Y,Z       起始相机位置 (复现某个视角时用)\n"
         "  --yaw DEG         起始水平朝向: 0=+Z, 90=+X\n"
         "  --pitch DEG       起始俯仰角: 负=向下看\n"
+        "  --type NAME       [仅 Debug] 地形类型: grassland/hills/mountains\n"
+        "                    (或 草原/丘陵/山地; noise=旧的噪声地形; 窗口里按 T 切换)\n"
+        "  --scale 0|1       [仅 Debug] 尺度实验: 地形高度 x10, 人物视高 x0.1 (默认 1)\n"
         "  --help            显示本帮助\n"
         "\n"
         "窗口内操作:\n"
@@ -48,28 +82,40 @@ int main(int argc, char** argv) {
 
     vte::vk::TerrainWindowConfig cfg;
 
-    for (int i = 1; i < argc; ++i) {
-        const char* a = argv[i];
+#ifdef _WIN32
+    (void)argc; (void)argv;
+    const std::vector<std::string> args = GetUtf8Args();
+#else
+    const std::vector<std::string> args(argv, argv + argc);
+#endif
+    const int nargs = static_cast<int>(args.size());
+
+    for (int i = 1; i < nargs; ++i) {
+        const std::string& a = args[static_cast<size_t>(i)];
         const auto next = [&](int& idx) -> const char* {
-            return (idx + 1 < argc) ? argv[++idx] : nullptr;
+            return (idx + 1 < nargs) ? args[static_cast<size_t>(++idx)].c_str() : nullptr;
         };
 
-        if (std::strcmp(a, "--help") == 0 || std::strcmp(a, "-h") == 0) {
+        if (a == "--help" || a == "-h") {
             PrintUsage();
             return 0;
-        } else if (std::strcmp(a, "--seed") == 0) {
+        } else if (a == "--seed") {
             if (const char* v = next(i)) cfg.seed = static_cast<unsigned>(std::strtoul(v, nullptr, 10));
-        } else if (std::strcmp(a, "--width") == 0) {
+        } else if (a == "--width") {
             if (const char* v = next(i)) cfg.width = std::atoi(v);
-        } else if (std::strcmp(a, "--height") == 0) {
+        } else if (a == "--height") {
             if (const char* v = next(i)) cfg.height = std::atoi(v);
-        } else if (std::strcmp(a, "--shaders") == 0) {
+        } else if (a == "--shaders") {
             if (const char* v = next(i)) cfg.shaderDir = v;
-        } else if (std::strcmp(a, "--autospin") == 0) {
+        } else if (a == "--autospin") {
             cfg.autoOrbit = true;
-        } else if (std::strcmp(a, "--wireframe") == 0) {
+        } else if (a == "--wireframe") {
             cfg.wireframe = true;
-        } else if (std::strcmp(a, "--cam") == 0) {
+        } else if (a == "--type") {
+            if (const char* v = next(i)) cfg.terrainType = v;
+        } else if (a == "--scale") {
+            if (const char* v = next(i)) cfg.scaleTest = std::atoi(v) != 0;
+        } else if (a == "--cam") {
             if (const char* v = next(i)) {
                 float x = 0.0f, y = 0.0f, z = 0.0f;
                 if (std::sscanf(v, "%f,%f,%f", &x, &y, &z) == 3) {
@@ -80,11 +126,11 @@ int main(int argc, char** argv) {
                     return 2;
                 }
             }
-        } else if (std::strcmp(a, "--yaw") == 0) {
+        } else if (a == "--yaw") {
             if (const char* v = next(i)) { cfg.hasCamera = true; cfg.yawDeg = static_cast<float>(std::atof(v)); }
-        } else if (std::strcmp(a, "--pitch") == 0) {
+        } else if (a == "--pitch") {
             if (const char* v = next(i)) { cfg.hasCamera = true; cfg.pitchDeg = static_cast<float>(std::atof(v)); }
-        } else if (std::strcmp(a, "--screenshot") == 0) {
+        } else if (a == "--screenshot") {
             if (const char* v = next(i)) cfg.screenshotPath = v;
         } else {
             std::cerr << "未知参数: " << a << "\n";

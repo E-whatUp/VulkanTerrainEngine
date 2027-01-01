@@ -35,6 +35,14 @@ struct TerrainWindowConfig {
     float yawDeg = 0.0f;      ///< 0 = 朝 +Z, 90 = 朝 +X
     float pitchDeg = -11.5f;  ///< 负 = 向下看
 
+    /// 【仅 Debug 构建生效】地形类型: "grassland" / "hills" / "mountains"
+    /// (也接受 草原/丘陵/山地)。空 = Debug 默认 hills; "noise" = 旧的噪声地形。
+    /// Debug 下窗口里按 T 也能循环切换。
+    std::string terrainType;
+
+    /// 【仅 Debug 构建生效】尺度压力测试: 地形高度 x10, 人物(视高) x0.1。
+    bool scaleTest = true;
+
     /// 自动漫游: 不需要键鼠, 相机会自己前进并转向。
     /// 用途是客观验证"移动时掉不掉帧" —— 不用人坐在那里按 WASD。
     bool autoOrbit = false;

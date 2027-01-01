@@ -269,6 +269,9 @@ add_custom_command(TARGET env_check POST_BUILD
 # --- vulkan_terrain: 实时地形窗口 ---
 add_executable(vulkan_terrain src/vulkan_main.cpp)
 target_link_libraries(vulkan_terrain PRIVATE vte_vk)
+if(WIN32)
+    target_link_libraries(vulkan_terrain PRIVATE shell32)   # CommandLineToArgvW (中文参数)
+endif()
 set_target_properties(vulkan_terrain PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${VTE_BIN_DIR}")
 vte_common_setup(vulkan_terrain)
 add_dependencies(vulkan_terrain vte_shaders)

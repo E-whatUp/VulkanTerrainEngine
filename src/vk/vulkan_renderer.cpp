@@ -26,6 +26,7 @@
 #include <vte/terrain/height_field.h>
 #include <vte/terrain/quadtree_lod.h>
 #include <vte/terrain/quad_mesh.h>
+#include <vte/terrain/terrain_presets.h>
 #include <vte/util/console_utf8.h>
 
 #include <vulkan/vulkan.h>
@@ -143,6 +144,13 @@ private:
     terrain::BatchMesh BuildTerrainBatch(const terrain::CameraParams& cam, size_t* outChunks);
     void WorkerLoop();
     bool UploadMesh(const terrain::BatchMesh& batch);
+
+#ifndef NDEBUG
+    // --- Debug 专用: 预设地形类型 + 尺度实验 (Release 不启用) ---
+    /// 按 debugType_ (1 草原 / 2 丘陵 / 3 山地) 生成高度图并接进高度场,
+    /// 然后强制重建网格。scaleTest 打开时高度 x10、视高 x0.1。
+    void DebugApplyPresetTerrain();
+#endif
     bool RecordCommandBuffer(VkCommandBuffer cmd, uint32_t imageIndex);
     bool RecreateSwapchain();
     void Shutdown();
@@ -245,6 +253,17 @@ private:
     bool wireToggleWasDown_ = false;
     bool hudVisible_ = true;
 
+    // Debug 专用: 预设地形 / 尺度实验 (Release 下这些成员闲置)
+    std::string terrainLabel_ = "default";     // HUD 上显示的地形类型
+    float       projNear_ = 1.0f;              // 尺度实验时缩小, 否则贴地会裁掉地面
+#ifndef NDEBUG
+    std::unique_ptr<terrain::Heightmap> debugMap_;
+    bool debugScale_ = false;
+    int  debugType_ = 2;                       // 1 草原 2 丘陵 3 山地
+    bool debugEnabled_ = false;                // false = 旧噪声地形
+    bool typeToggleWasDown_ = false;
+#endif
+
     // 计时 / 节流
     std::chrono::steady_clock::time_point lastFrameTime_;
     std::chrono::steady_clock::time_point lastRebuildTime_;
@@ -264,6 +283,7 @@ private:
     std::condition_variable jobCv_;
     bool                    jobPending_ = false;
     bool                    jobQuit_    = false;
+    std::atomic<bool>       workerBusy_{false};   // 后台正在建块 (Debug 切地形时要等它)
     terrain::CameraParams   jobCam_{};
     std::mutex              resultMutex_;
     terrain::BatchMesh      resultBatch_;
@@ -1108,6 +1128,7 @@ void TerrainWindow::WorkerLoop() {
             jobPending_ = false;
         }
 
+        workerBusy_.store(true);
         size_t chunks = 0;
         const auto t0 = std::chrono::steady_clock::now();
         terrain::BatchMesh batch = BuildTerrainBatch(cam, &chunks);
@@ -1121,6 +1142,7 @@ void TerrainWindow::WorkerLoop() {
             resultMs_      = ms;
             resultReady_   = true;
         }
+        workerBusy_.store(false);
     }
 }
 
@@ -1171,6 +1193,7 @@ void TerrainWindow::RebuildTerrainIfNeeded(bool force) {
         jobCam_.verticalFovRadians = glm::radians(60.0f);
         jobCam_.screenHeightPixels = cfg_.height;
         jobCam_.farPlane = 20000.0f;
+        jobCam_.nearPlane = (projNear_ > 0.0f) ? projNear_ : 0.1f;
         jobPending_ = true;
     }
     jobCv_.notify_one();
@@ -1232,7 +1255,7 @@ bool TerrainWindow::RecordCommandBuffer(VkCommandBuffer cmd, uint32_t imageIndex
         const glm::mat4 view = glm::lookAtRH(eye, eye + forward, glm::vec3(0, 1, 0));
         const float aspect = static_cast<float>(swapExtent_.width) /
                              static_cast<float>(swapExtent_.height);
-        glm::mat4 proj = glm::perspectiveRH_ZO(glm::radians(60.0f), aspect, 1.0f, 20000.0f);
+        glm::mat4 proj = glm::perspectiveRH_ZO(glm::radians(60.0f), aspect, projNear_, 20000.0f);
         proj[1][1] *= -1.0f;
         const glm::mat4 vpMat = proj * view;
 
@@ -1446,12 +1469,83 @@ bool TerrainWindow::WriteScreenshot(VkDeviceMemory mem, uint32_t w, uint32_t h,
 // Run
 // ---------------------------------------------------------------------------
 
+#ifndef NDEBUG
+// ---------------------------------------------------------------------------
+// Debug 专用: 预设地形类型 (草原/丘陵/山地) + 尺度实验
+//   地形类型 -> terrain_gen 同一套生成器 + 自检, 512x512 覆盖窗口的 8192m 世界;
+//   尺度实验 -> 高度 x10, 人物视高 x0.1。
+//   Release 构建不编译这些代码。
+// ---------------------------------------------------------------------------
+void TerrainWindow::DebugApplyPresetTerrain() {
+    using namespace vte::terrain;
+    static const TerrainPresetKind kinds[3] = {
+        TerrainPresetKind::Grassland, TerrainPresetKind::Hills, TerrainPresetKind::Mountains};
+    const TerrainPresetKind kind = kinds[std::clamp(debugType_, 1, 3) - 1];
+
+    // 等后台把旧地形建完 (它可能在读旧的高度场/四叉树), 顺便扔掉旧结果
+    for (;;) {
+        bool idle = false;
+        {
+            std::lock_guard<std::mutex> lk(jobMutex_);
+            idle = !jobPending_ && !workerBusy_.load();
+        }
+        if (idle) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    {
+        std::lock_guard<std::mutex> lk(resultMutex_);
+        resultReady_ = false;
+        resultBatch_ = terrain::BatchMesh{};
+    }
+
+    GenConfig gc;
+    gc.kind = kind;
+    gc.seed = cfg_.seed;
+    gc.resolution = 512;
+    gc.worldSize = quadtreeCfg_.worldSize;
+    gc.maxAttempts = 20;
+
+    std::printf("  [Debug] 生成预设地形: %s ...\n", PresetSpecOf(kind).label);
+    std::fflush(stdout);
+    const auto t0 = std::chrono::steady_clock::now();
+    const GenResult r = GenerateTerrainPreset(gc);
+    const float ms = std::chrono::duration<float, std::milli>(
+        std::chrono::steady_clock::now() - t0).count();
+
+    debugMap_ = std::make_unique<Heightmap>(r.map);
+    if (debugScale_) {
+        for (float& h : debugMap_->heights) h *= 10.0f;   // 山放大 10 倍
+    }
+
+    quadtreeCfg_.minHeight = debugMap_->Min() - 20.0f;
+    quadtreeCfg_.maxHeight = debugMap_->Max() + 20.0f;
+    field_.SetHeightmap(debugMap_.get());
+    quadtree_ = std::make_unique<terrain::QuadtreeLod>(field_, quadtreeCfg_);
+
+    // 把相机轻轻放到当前 XZ 的地表上方 (别埋进山里), 人小到 1/10 时视高 0.18m
+    const glm::vec3 eye = camera_.Eye();
+    const float gy = field_.Height(eye.x, eye.z);
+    camera_.SetEyeHeight(debugScale_ ? 0.18f : 1.8f);
+    camera_.Teleport(glm::vec3(eye.x, gy + 250.0f, eye.z));
+    lastRebuildPos_ = glm::vec3(99999.0f);
+
+    terrainLabel_ = std::string(PresetSpecOf(kind).label) +
+                    (debugScale_ ? " x10/人x0.1" : "");
+    std::printf("  [Debug] 地形类型: %s  %s  相对高差 %.0f m  平均坡度 %.1f°  生成 %.0f ms\n",
+                PresetSpecOf(kind).label, r.ok ? "PASS" : "FAIL",
+                static_cast<double>(debugMap_->Max() - debugMap_->Min()),
+                static_cast<double>(r.stats.slopeMeanDeg), static_cast<double>(ms));
+    std::fflush(stdout);
+}
+#endif
+
 int TerrainWindow::Run() {
     vte::util::EnableUtf8Console();
 
 #ifndef NDEBUG
     std::cout << "\n  *** 警告: 当前是 Debug 构建 ***\n"
-                 "  地形网格生成在 Debug 下比 Release 慢 20~30 倍, 移动时会明显跟不上。\n"
+                 "  Debug 构建自带调试功能: 预设地形类型 (按 T 切换 草原/丘陵/山地) +\n"
+                 "  尺度实验 (地形高度 x10, 人物视高 x0.1)。Release 构建没有这些。\n"
                  "  要流畅漫游请用 Release: cmake --build --preset release-check\n\n";
 #endif
     std::cout << "=========================================================\n";
@@ -1506,6 +1600,30 @@ int TerrainWindow::Run() {
         camera_.SetAutoOrbit(cfg_.autoOrbit);
     }
 
+#ifndef NDEBUG
+    // ---- Debug 专用: 地形类型 (草原/丘陵/山地) + 尺度实验 (高度 x10, 人 x0.1) ----
+    debugScale_   = cfg_.scaleTest;
+    debugEnabled_ = true;
+    debugType_    = 2;                        // 默认丘陵
+    if (!cfg_.terrainType.empty()) {
+        terrain::TerrainPresetKind k = terrain::TerrainPresetKind::Hills;
+        if (cfg_.terrainType == "noise" || cfg_.terrainType == "default" || cfg_.terrainType == "默认") {
+            debugEnabled_ = false;            // 旧噪声地形
+        } else if (terrain::ParsePresetName(cfg_.terrainType, k)) {
+            debugType_ = (k == terrain::TerrainPresetKind::Grassland) ? 1
+                       : (k == terrain::TerrainPresetKind::Hills ? 2 : 3);
+        } else {
+            std::printf("  [Debug] 未知地形类型 %s, 用 hills\n", cfg_.terrainType.c_str());
+        }
+    }
+    if (debugEnabled_) {
+        DebugApplyPresetTerrain();
+        if (debugScale_) projNear_ = 0.05f;   // 视高只有 0.18m, 近裁面必须跟着变小
+    } else {
+        terrainLabel_ = "默认";
+    }
+#endif
+
     // 网格生成放到后台线程, 渲染线程不再被重建阻塞。
     worker_ = std::thread(&TerrainWindow::WorkerLoop, this);
 
@@ -1544,7 +1662,11 @@ int TerrainWindow::Run() {
     }
 
     std::cout << "\n  操作: W/A/S/D 平移, Q/E 升降, 按住右键拖拽转视角\n";
-    std::cout << "        Shift 加速, Esc 退出, G 线框, H 标题栏\n\n";
+    std::cout << "        Shift 加速, Esc 退出, G 线框, H 标题栏\n";
+#ifndef NDEBUG
+    std::cout << "        [Debug] T 切换地形类型 (草原/丘陵/山地), 当前: " << terrainLabel_ << "\n";
+#endif
+    std::cout << "\n";
 
     while (!glfwWindowShouldClose(window_)) {
         glfwPollEvents();
@@ -1572,6 +1694,19 @@ int TerrainWindow::Run() {
             std::cout << "  线框: " << (wireframe_ ? "开" : "关") << "\n";
         }
         wireToggleWasDown_ = wireDown;
+
+#ifndef NDEBUG
+        // T: 循环切换地形类型 (草原 -> 丘陵 -> 山地) —— 仅 Debug 构建
+        const bool typeDown = glfwGetKey(window_, GLFW_KEY_T) == GLFW_PRESS;
+        if (typeDown && !typeToggleWasDown_) {
+            debugEnabled_ = true;
+            debugType_ = (debugType_ % 3) + 1;
+            DebugApplyPresetTerrain();
+            if (debugScale_) projNear_ = 0.05f;
+            RebuildTerrainIfNeeded(/*force=*/true);
+        }
+        typeToggleWasDown_ = typeDown;
+#endif
 
         const auto now = std::chrono::steady_clock::now();
         const float dt = std::min(
@@ -1609,7 +1744,7 @@ int TerrainWindow::Run() {
             if (hudVisible_) {
                 char title[256];
                 std::snprintf(title, sizeof(title),
-                              "VulkanTerrainEngine | FPS %.0f | 相机 %.0f,%.0f,%.0f | 地面 %.0f | %s%s | 鼠标 %s | %s",
+                              "VulkanTerrainEngine | FPS %.0f | 相机 %.0f,%.0f,%.0f | 地面 %.0f | %s%s | 鼠标 %s | %s | 地形 %s",
                               static_cast<double>(fps),
                               static_cast<double>(camera_.Eye().x),
                               static_cast<double>(camera_.Eye().y),
@@ -1618,7 +1753,8 @@ int TerrainWindow::Run() {
                               camera_.Flying() ? "飞行" : "走路",
                               camera_.OnGround() ? "(着地)" : "",
                               camera_.Captured() ? "已捕获" : "自由",
-                              wireframe_ ? "线框" : "实体");
+                              wireframe_ ? "线框" : "实体",
+                              terrainLabel_.c_str());
                 glfwSetWindowTitle(window_, title);
             } else {
                 glfwSetWindowTitle(window_, cfg_.title.c_str());

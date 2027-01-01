@@ -256,6 +256,11 @@ private:
     // Debug 专用: 预设地形 / 尺度实验 (Release 下这些成员闲置)
     std::string terrainLabel_ = "default";     // HUD 上显示的地形类型
     float       projNear_ = 1.0f;              // 尺度实验时缩小, 否则贴地会裁掉地面
+
+    // 片元着色器的配色参数: 按当前地形的实际高度范围归一 (而不是写死 220m)
+    float colorMinY_ = 0.0f;
+    float colorMaxY_ = 220.0f;
+    float colorSnowStart_ = 0.78f;             // 归一化雪线; >= 1.5 表示不下雪
 #ifndef NDEBUG
     std::unique_ptr<terrain::Heightmap> debugMap_;
     bool debugScale_ = false;
@@ -782,9 +787,10 @@ bool TerrainWindow::CreateDescriptorlessPipeline() {
 
     // push constant: 一个 mat4 (64 字节), 只在顶点阶段用
     VkPushConstantRange pcRange{};
-    pcRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+    // 顶点阶段用 mat4, 片元阶段用后面的 vec4 配色参数
+    pcRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     pcRange.offset     = 0;
-    pcRange.size       = sizeof(glm::mat4);
+    pcRange.size       = sizeof(glm::mat4) + sizeof(glm::vec4);
 
     VkPipelineLayoutCreateInfo plci{};
     plci.sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
@@ -1259,8 +1265,13 @@ bool TerrainWindow::RecordCommandBuffer(VkCommandBuffer cmd, uint32_t imageIndex
         proj[1][1] *= -1.0f;
         const glm::mat4 vpMat = proj * view;
 
-        vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT,
-                           0, sizeof(glm::mat4), &vpMat);
+        // push constant: MVP (64B) + 配色参数 (16B)。配色按相对高度归一,
+        // 不再写死 220m —— 否则地形一换高度范围 (预设 / 调试 x10) 就整片变白。
+        struct PushData { glm::mat4 mvp; glm::vec4 color; };
+        PushData push{vpMat, glm::vec4(colorMinY_, colorMaxY_, colorSnowStart_, 0.0f)};
+        vkCmdPushConstants(cmd, pipelineLayout_,
+                           VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                           0, sizeof(push), &push);
 
         const VkDeviceSize offset = 0;
         vkCmdBindVertexBuffers(cmd, 0, 1, &vertexBuffer_, &offset);
@@ -1517,6 +1528,11 @@ void TerrainWindow::DebugApplyPresetTerrain() {
         for (float& h : debugMap_->heights) h *= 10.0f;   // 山放大 10 倍
     }
 
+    // 配色按这张地形的实际高度范围归一: 草原/丘陵不下雪, 山地只在最高 15% 有雪
+    colorMinY_      = debugMap_->Min();
+    colorMaxY_      = debugMap_->Max();
+    colorSnowStart_ = (kind == TerrainPresetKind::Mountains) ? 0.85f : 2.0f;
+
     quadtreeCfg_.minHeight = debugMap_->Min() - 20.0f;
     quadtreeCfg_.maxHeight = debugMap_->Max() + 20.0f;
     field_.SetHeightmap(debugMap_.get());
@@ -1564,6 +1580,11 @@ int TerrainWindow::Run() {
     terrain::TerrainParams tp;
     tp.seed = cfg_.seed;
     field_ = terrain::HeightField(tp);
+
+    // 默认噪声地形的配色范围 (与旧行为一致: 0..amplitude, 雪线 0.78)
+    colorMinY_ = 0.0f;
+    colorMaxY_ = tp.amplitude;
+    colorSnowStart_ = 0.78f;
 
     quadtreeCfg_.worldMinX = -4096.0f;
     quadtreeCfg_.worldMinZ = -4096.0f;

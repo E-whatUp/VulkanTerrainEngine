@@ -16,6 +16,9 @@ layout(location = 2) in vec2 inUV;
 
 layout(push_constant) uniform PushConstants {
     mat4 viewProj;
+    // x=高度下限, y=高度上限, z=雪线(归一化高度 0..1; >=1.5 表示不下雪)
+    // 配色按相对高度 scoped 到当前地形, 不再写死 220m。
+    vec4 colorParams;
 } pc;
 
 layout(location = 0) out vec3 outNormal;

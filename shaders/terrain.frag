@@ -15,26 +15,35 @@ layout(location = 2) in vec2 inUV;
 
 layout(location = 0) out vec4 outColor;
 
-// 地形参数。用硬编码常量而不是 uniform: 这个 demo 只跑一套地形参数,
-// 省掉一个 descriptor。要支持运行时调参再加 UBO 即可。
-const float kAmplitude = 220.0;
-const float kSeaLevel  = 0.0;
+// 配色参数由 push constant 传入 (colorParams = 高度下限, 高度上限, 雪线)
+// 以前这里写死 kAmplitude=220: 一旦地形换了高度范围 (预设地形 / 调试 x10),
+// 整个山体都会掉进 "雪" 那一档, 变成一片灰白 —— 那不是雪, 是配色阈值错了。
+layout(push_constant) uniform PushConstants {
+    mat4 viewProj;
+    vec4 colorParams;   // x=高度下限, y=高度上限, z=雪线(归一化, >=1.5 不下雪)
+} pc;
+
 const vec3  kSunDir    = normalize(vec3(-0.45, 0.80, 0.40));
 const float kAmbient   = 0.32;
 
 vec3 terrainColor(float h, float slope) {
-    float amp = max(1.0, kAmplitude);
+    const float lo = pc.colorParams.x;
+    const float hi = pc.colorParams.y;
+    const float snowLine = pc.colorParams.z;
+    const float t = (hi > lo) ? clamp((h - lo) / (hi - lo), 0.0, 1.0) : 0.0;
     vec3 c;
 
-    // 按高度分层: 滩涂 -> 低地森林 -> 草地 -> 裸岩 -> 雪
-    if (h < kSeaLevel + amp * 0.02) {
+    // 按相对高度分层: 滩涂 -> 低地森林 -> 草地 -> 裸岩 -> 雪
+    if (t < 0.02) {
         c = vec3(0.769, 0.729, 0.588);
-    } else if (h < amp * 0.30) {
+    } else if (t < 0.30) {
         c = vec3(0.290, 0.439, 0.243);
-    } else if (h < amp * 0.55) {
+    } else if (t < 0.55) {
         c = vec3(0.408, 0.502, 0.275);
-    } else if (h < amp * 0.78) {
+    } else if (t < 0.78) {
         c = vec3(0.478, 0.439, 0.376);
+    } else if (t < snowLine) {
+        c = vec3(0.478, 0.439, 0.376);      // 不到雪线: 仍是裸岩
     } else {
         c = vec3(0.933, 0.941, 0.961);
     }
